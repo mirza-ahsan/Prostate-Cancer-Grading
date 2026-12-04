@@ -38,7 +38,7 @@ Pakistani cohort. Treat cross-site robustness as the real objective.
 
 ## Current state
 
-- Stages 1 to 11 are done, with findings and artifacts recorded. See "Stage 9
+- Stages 1 to 12 are done, with findings and artifacts recorded. See "Stage 9
   so far" below. Stage 10's extraction was notebook 9's run on all slides; its
   one zero-tile slide, `3790f55c...`, is an empty, all-white file (FINDINGS,
   Stage 10), and the submission will need a rule for a slide with no tiles.
@@ -69,15 +69,27 @@ Pakistani cohort. Treat cross-site robustness as the real objective.
   mixed, 0.750 Radboud to Karolinska, 0.794 Karolinska to Radboud; ABMIL with
   soft labels 0.886, 0.696, 0.789. Decision (2026-11-19): both heads go
   forward, both with soft labels; no tuning yet.
-- Stage 12 in progress: notebook 18 trained both heads with soft labels on all
+- Stage 12 done: notebook 18 trained both heads with soft labels on all
   10,615 slides, five seeds each, saved as `data/models/<head>_soft_labels.pt`
   (not tracked); notebook 19 is the submission (live tiling, encoding and the
   averaged five models; grade 0 for a slide with no tiles, an error or no time
   left). Locally its predictions equal those from the stored features exactly.
-  Next: upload to Kaggle (private datasets for `src/`, the UNI2-h weights, the
-  heads and the offline wheels, staged in `~/kaggle-upload/`; Kaggle account
-  `aztrek`, CLI installed with `uv tool install kaggle --with six`) and submit,
-  one submission per head.
+  It runs on Kaggle as kernel `aztrek/pcg-submission` (private datasets for
+  `src/`, the UNI2-h weights, the heads and the offline wheels, staged in
+  `~/kaggle-upload/`; Kaggle account `aztrek`, CLI installed with
+  `uv tool install kaggle --with six`). The RoPE model with soft labels scored
+  0.9157 private, 0.8869 public (2026-11-26); it is the submission.
+- Per-grade accuracy and Radboud only (notebooks 20, 21): grades 2 to 4 are
+  right only 48-61% of the time on mixed folds; across hospitals grades 3 and
+  5 are mostly predicted as 4. With Karolinska left out entirely
+  (`radboud_only`), the ranking is unchanged; the RoPE model with soft labels
+  scores 0.872.
+- Tuning (notebooks 22 to 24, `src/tune.py`): Optuna on both soft-label heads,
+  tuned on folds 0 to 2 against fold 3, judged on held-out fold 4. Neither
+  passes the decision rule. Tuned ABMIL gains 0.077 from Radboud to Karolinska
+  but is level elsewhere; it was submitted anyway (2026-12-04, decision to
+  relax the rule for it) and scored 0.9088 private, 0.8878 public, below the
+  RoPE model. Both heads keep their current settings. Details in FINDINGS.
 - Settled code lives in `src/`. Notebooks 5 onward import from it. Notebooks 1
   to 4 are finished and keep their own path cells; leave them alone.
 - There is no notebook 08: Stage 8 was moving code into `src/`.
@@ -182,7 +194,17 @@ Two local machines. Check `nvidia-smi` first on either.
   level-0 coordinates to grid positions, for training and inference.
   `HEAD_BUILDERS`, `fit_final` (every slide, one model per seed),
   `save_ensemble`, `load_ensemble` (weights only) and `predict_ensemble`
-  (averaged probabilities) are what the submission uses.
+  (averaged probabilities) are what the submission uses. `load_ensemble`
+  builds a head with the fixed widths, so a tuned head must keep them.
+  `per_grade_accuracy` and `confusion` give per-grade scores; the
+  `radboud_only` protocol trains and tests on Radboud slides of the folds.
+  Learning rate, weight decay, soft-label sigma and the RoPE model's MLP ratio
+  can be passed in; the defaults are unchanged.
+- `tune.py`: the tuning study. `search_space`, `model_builder(head, params)`,
+  `tune` (Optuna TPE with median pruning, stored in SQLite and resumable),
+  `holdout_predictions` (train on folds 0 to 3, predict fold 4, five seeds).
+  `DEFAULTS` are the current settings; fold 4 (`HOLDOUT_FOLD`) is never used
+  for tuning.
 - `stain.py`: `normalise_slide(method, tiles)` is the one stain step: fit the
   slide on its tiles' tissue pixels (our saturation and ink rule), map every
   tile to `TARGETS[method]`; returns the tiles and whether the fit ran.
