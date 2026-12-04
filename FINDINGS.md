@@ -1020,12 +1020,33 @@ both soft-label heads: 40 trials for ABMIL and 25 for the RoPE model.
 | RoPE model | -0.016 [-0.024, -0.009] | -0.071 [-0.095, -0.046] | +0.015 [+0.004, +0.027] | -0.018 [-0.031, -0.005] |
 
 **Neither passes the decision rule, so the current settings and the Kaggle
-submission stay** (decided beforehand, 2026-12-04).
+submission stay** (decided beforehand, 2026-12-04). The rule was then relaxed
+for tuned ABMIL alone, to submit it as a second submission (notebook 24; see
+"Kaggle submissions").
 
 - Tuned ABMIL fails only on Karolinska to Radboud, where it is level. Its
   settings: learning rate 2.9e-4, weight decay 2.7e-4, dropout 0.46, sigma 1.18.
 - The RoPE model's best tuning trial beat its current settings by 0.002 on
   fold 3, but lost on fold 4. That small lead was selection noise.
+
+### Kaggle submissions (notebooks 19 and 24)
+
+Both submissions run notebook 19 with internet off on Kaggle's Tesla T4: live
+tiling, UNI2-h encoding, and one head's five models averaged.
+
+| Submitted | Head | Private | Public |
+|---|---|---|---|
+| 2026-11-26 | RoPE model, soft labels, current settings | **0.91570** | 0.88687 |
+| 2026-12-04 | ABMIL, soft labels, tuned (notebook 24) | 0.90881 | **0.88776** |
+
+- The RoPE model stays the better submission: +0.007 on private, -0.001 on
+  public. A 0.001 gap on one test split is likely noise; its size is unknown.
+- Tuned ABMIL was trained on all 10,615 slides, five seeds, in 14.9 minutes
+  (`data/models/abmil_soft_labels_tuned.pt`, 21.1 MB). Its widths are the fixed
+  ones, so notebook 19 loads it unchanged.
+- On Kaggle's T4, the four check slides took a median 2.96 s per slide, against
+  1.85 s on the RTX 4060. That is four slides only, the first including warm-up.
+- Tuned ABMIL's scored run took about 57 minutes from submission to score.
 
 ## Open questions
 
@@ -1097,5 +1118,6 @@ submission stay** (decided beforehand, 2026-12-04).
 
 - The public `test.csv` (3 rows) has an `image_id` and a `data_provider`
   column. Does the hidden test set's file have the same columns?
-- Seconds per slide for tiling plus encoding on Kaggle's GPU?
+- Seconds per slide for tiling plus encoding on Kaggle's GPU? Partly answered:
+  a median 2.96 s over four check slides on a T4 ("Kaggle submissions").
 - How many slides are in the hidden test set?
