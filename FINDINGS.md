@@ -970,6 +970,63 @@ loaded. Tile grid positions for the RoPE model come from one function,
 Kaggle (internet off) is still to be run: its GPU's time per slide, the hidden
 test set's size, and the runtime limit are not known.
 
+### Per-grade accuracy, Radboud only, and tuning (notebooks 20 to 23)
+
+Measured 2026-12-04 on the desktop (RTX 4060), packed tissue set
+`uni2h-L1-224-t144-hsv-v1` (stain sets for their rows).
+
+**Per-grade accuracy (notebook 20).** Here this means recall: the share of each
+true grade's slides predicted exactly right. It is read from the saved
+predictions of every model.
+
+- On mixed folds, every model gets grades 0 and 1 right 75-93% of the time, and
+  grades 2 to 4 only 48-61%.
+- Soft labels lower exact accuracy (ABMIL 0.725 to 0.713) while raising QWK:
+  their errors are one grade off.
+- Across hospitals, grades 3 and 5 are mostly predicted as grade 4. For ABMIL
+  with soft labels that is 46% of grade 3 slides from Karolinska to Radboud,
+  and 53% of grade 5 slides the other way. The RoPE model cuts these to 38% and
+  40%.
+
+**Radboud only (notebook 21).** Each model is trained on the Radboud slides of
+four folds and tested on those of the fifth (`radboud_only`), seed 0.
+
+| Model | QWK | Accuracy |
+|---|---|---|
+| RoPE model, soft labels | **0.872** | 0.700 |
+| ABMIL, soft labels | 0.851 | 0.655 |
+| RoPE model, cross-entropy | 0.846 | 0.735 |
+| ABMIL, cross-entropy | 0.820 | 0.681 |
+| Four stain sets, ABMIL cross-entropy | 0.817-0.823 | 0.667-0.682 |
+
+- The ranking is the same as on mixed.
+- Leaving Karolinska out of training costs Radboud slides little. Mixed training
+  scores 0.858 for ABMIL and 0.860 for the RoPE model on Radboud slides, both
+  with soft labels.
+
+**Tuning (notebooks 22, 23, `src/tune.py`).** Optuna (TPE, median pruning) tuned
+both soft-label heads: 40 trials for ABMIL and 25 for the RoPE model.
+
+- Search space: learning rate, weight decay, dropout, epochs, soft-label sigma
+  and widths.
+- Objective: mean QWK of mixed and both cross-site directions, trained on folds
+  0 to 2 and scored on fold 3, two seeds.
+- Fold 4 was held out. Tuned and current settings were then compared on fold 4,
+  five seeds, with 95% paired bootstrap intervals (tuned minus current):
+
+| Head | Mixed | Radboud to Karolinska | Karolinska to Radboud | Radboud only |
+|---|---|---|---|---|
+| ABMIL | +0.003 [-0.004, +0.009] | +0.077 [+0.054, +0.101] | -0.003 [-0.011, +0.004] | +0.030 [+0.016, +0.046] |
+| RoPE model | -0.016 [-0.024, -0.009] | -0.071 [-0.095, -0.046] | +0.015 [+0.004, +0.027] | -0.018 [-0.031, -0.005] |
+
+**Neither passes the decision rule, so the current settings and the Kaggle
+submission stay** (decided beforehand, 2026-12-04).
+
+- Tuned ABMIL fails only on Karolinska to Radboud, where it is level. Its
+  settings: learning rate 2.9e-4, weight decay 2.7e-4, dropout 0.46, sigma 1.18.
+- The RoPE model's best tuning trial beat its current settings by 0.002 on
+  fold 3, but lost on fold 4. That small lead was selection noise.
+
 ## Open questions
 
 **Stage 2 — looking at the data**
