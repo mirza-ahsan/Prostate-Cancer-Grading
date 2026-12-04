@@ -28,7 +28,8 @@ Functions
    hospital-to-hospital protocol, one model per seed.
 4. qwk, seed_summary, grade_distribution, score_table: scores, the spread over
    seeds, and the predicted-grade distribution, which shows over- or
-   under-grading.
+   under-grading; per_grade_accuracy and confusion: how often each true grade
+   is predicted exactly, and what it is mistaken for.
 5. paired_bootstrap, paired_bootstrap_seeds: 95% intervals for the difference
    between two runs on the same slides; compare_runs applies them to two saved
    prediction tables.
@@ -78,7 +79,7 @@ SEED = 0
 SEEDS = list(range(5))
 HOSPITALS = ("radboud", "karolinska")
 CROSS_SITE = {"radboud_to_karolinska": ("radboud", "karolinska"), "karolinska_to_radboud": ("karolinska", "radboud")}
-FOLD_PROTOCOLS = ("mixed", "radboud_to_karolinska_folds")
+FOLD_PROTOCOLS = ("mixed", "radboud_to_karolinska_folds", "radboud_only")
 BOOTSTRAP_DRAWS = 2000
 LOSSES = ("cross_entropy", "soft_labels", "corn")
 SOFT_LABEL_SIGMA = 1.0
@@ -172,7 +173,7 @@ class TileTransformerABMIL(nn.Module):
     """
 
     def __init__(self, in_dim=FEATURE_DIM, hidden=HIDDEN, attention=ATTENTION, classes=CLASSES, dropout=DROPOUT,
-                 heads=HEADS, rope=False):
+                 heads=HEADS, rope=False, mlp_ratio=MLP_RATIO):
         super().__init__()
         self.heads, self.rope = heads, rope
         self.embed = nn.Sequential(nn.Linear(in_dim, hidden), nn.ReLU(), nn.Dropout(dropout))
@@ -180,8 +181,8 @@ class TileTransformerABMIL(nn.Module):
         self.qkv = nn.Linear(hidden, 3 * hidden)
         self.proj = nn.Sequential(nn.Linear(hidden, hidden), nn.Dropout(dropout))
         self.norm2 = nn.LayerNorm(hidden)
-        self.mlp = nn.Sequential(nn.Linear(hidden, MLP_RATIO * hidden), nn.GELU(), nn.Dropout(dropout),
-                                 nn.Linear(MLP_RATIO * hidden, hidden), nn.Dropout(dropout))
+        self.mlp = nn.Sequential(nn.Linear(hidden, mlp_ratio * hidden), nn.GELU(), nn.Dropout(dropout),
+                                 nn.Linear(mlp_ratio * hidden, hidden), nn.Dropout(dropout))
         self.attn_v = nn.Sequential(nn.Linear(hidden, attention), nn.Tanh(), nn.Dropout(dropout))
         self.attn_u = nn.Sequential(nn.Linear(hidden, attention), nn.Sigmoid(), nn.Dropout(dropout))
         self.attn_w = nn.Linear(attention, 1)
@@ -242,12 +243,12 @@ def output_size(loss):
     return CLASSES - 1 if loss == "corn" else CLASSES
 
 
-def loss_value(logits, grade, loss):
+def loss_value(logits, grade, loss, sigma=SOFT_LABEL_SIGMA):
     """The loss of one slide's logits against its grade (a 1-element tensor).
 
     cross_entropy: the baseline's, unchanged.
     soft_labels: cross-entropy against exp(-(k - grade)^2 / (2 sigma^2)) over the
-      grades k, normalised to sum to 1.
+      grades k, normalised to sum to 1 (sigma: SOFT_LABEL_SIGMA unless given).
     corn: for each threshold k, a binary cross-entropy of "grade > k", counted
       only if the grade has passed the previous threshold (grade >= k); the mean
       over the thresholds that count.
@@ -256,7 +257,7 @@ def loss_value(logits, grade, loss):
         return nn.functional.cross_entropy(logits[None], grade)
     if loss == "soft_labels":
         classes = torch.arange(CLASSES, device=logits.device, dtype=torch.float32)
-        soft = torch.exp(-((classes - grade.float()) ** 2) / (2 * SOFT_LABEL_SIGMA**2))
+        soft = torch.exp(-((classes - grade.float()) ** 2) / (2 * sigma**2))
         soft = soft / soft.sum()
         return -(soft * torch.log_softmax(logits, dim=0)).sum()
     if loss == "corn":
@@ -277,7 +278,7 @@ def decode(logits, loss):
 
 
 def fit_abmil(bags, train_ids, grades, seed=SEED, epochs=EPOCHS, device=DEVICE, model_fn=GatedABMIL, positions=None,
-              loss="cross_entropy"):
+              loss="cross_entropy", lr=LR, weight_decay=WEIGHT_DECAY, sigma=SOFT_LABEL_SIGMA):
     """Train a GatedABMIL on the given slides and return it.
 
     1. Seed PyTorch with seed (torch.manual_seed), and make a separate
@@ -292,12 +293,14 @@ def fit_abmil(bags, train_ids, grades, seed=SEED, epochs=EPOCHS, device=DEVICE, 
     first, because pandas may hand back a read-only one. model_fn builds the
     model (GatedABMIL by default); positions, if given, are passed to it with
     each slide's tiles (TileTransformerABMIL with rope=True needs them). loss
-    is one of LOSSES; the model is built with output_size(loss) outputs.
+    is one of LOSSES; the model is built with output_size(loss) outputs. lr,
+    weight_decay and sigma (soft labels) default to the fixed settings; tuning
+    passes others.
     """
     torch.manual_seed(seed)
     order = torch.Generator().manual_seed(seed)
     model = model_fn(classes=output_size(loss)).to(device)
-    optimiser = torch.optim.AdamW(model.parameters(), lr=LR, weight_decay=WEIGHT_DECAY)
+    optimiser = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimiser, T_max=epochs * len(train_ids))
     grades = torch.tensor(np.array(grades), device=device)
 
@@ -307,7 +310,7 @@ def fit_abmil(bags, train_ids, grades, seed=SEED, epochs=EPOCHS, device=DEVICE, 
             slide_id = train_ids[i]
             tiles = bags[slide_id].to(device).float()
             logits = model(tiles) if positions is None else model(tiles, positions[slide_id])
-            value = loss_value(logits, grades[i:i + 1], loss)
+            value = loss_value(logits, grades[i:i + 1], loss, sigma)
             optimiser.zero_grad()
             value.backward()
             optimiser.step()
@@ -331,13 +334,17 @@ def split(labels, fold, protocol):
 
     "mixed" trains on the other folds and tests on this one;
     "radboud_to_karolinska_folds" also keeps only Radboud in training and only
-    Karolinska in test (Stage 9's cross-site protocol).
+    Karolinska in test (Stage 9's cross-site protocol); "radboud_only" keeps
+    only Radboud slides in both, so Karolinska plays no part.
     """
     train = labels["fold"] != fold
     test = labels["fold"] == fold
     if protocol == "radboud_to_karolinska_folds":
         train &= labels["provider"] == "radboud"
         test &= labels["provider"] == "karolinska"
+    elif protocol == "radboud_only":
+        train &= labels["provider"] == "radboud"
+        test &= labels["provider"] == "radboud"
     elif protocol != "mixed":
         raise ValueError(f"unknown fold protocol {protocol!r}; expected one of {FOLD_PROTOCOLS}")
     return labels.index[train].tolist(), labels.index[test].tolist()
@@ -400,6 +407,30 @@ def grade_distribution(truth, predicted):
         "true": np.bincount(truth, minlength=CLASSES) / len(truth),
         "predicted": np.bincount(pooled, minlength=CLASSES) / len(pooled),
     }, index=pd.Index(GRADES, name="grade"))
+
+
+def per_grade_accuracy(truth, predicted):
+    """Per true grade, the share of its slides predicted exactly right (recall), one column per seed.
+
+    Returns a table indexed by grade 0-5 with one column per prediction column
+    (a single column for a Series); a grade with no slides gives NaN.
+    """
+    truth = np.asarray(truth)
+    columns = _columns(predicted)
+    accuracy = {}
+    for k, column in enumerate(columns.T):
+        accuracy[k] = [float((column[truth == g] == g).mean()) if (truth == g).any() else np.nan for g in GRADES]
+    return pd.DataFrame(accuracy, index=pd.Index(GRADES, name="grade"))
+
+
+def confusion(truth, predicted):
+    """Confusion counts, true grade (rows) by predicted grade (columns), all seeds pooled."""
+    truth = np.asarray(truth)
+    columns = _columns(predicted)
+    counts = np.zeros((CLASSES, CLASSES), dtype=np.int64)
+    for column in columns.T:
+        np.add.at(counts, (truth, column), 1)
+    return pd.DataFrame(counts, index=pd.Index(GRADES, name="true"), columns=pd.Index(GRADES, name="predicted"))
 
 
 def paired_bootstrap(truth, first, second, draws=BOOTSTRAP_DRAWS, seed=SEED):
