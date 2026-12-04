@@ -513,18 +513,21 @@ HEAD_BUILDERS = {
 HEAD_NEEDS_POSITIONS = {"abmil": False, "roformer": True}
 
 
-def fit_final(bags, labels, head, loss, seeds=SEEDS, positions=None, progress=None):
+def fit_final(bags, labels, head, loss, seeds=SEEDS, positions=None, progress=None, model_fn=None, **settings):
     """Train one model per seed on every slide in labels; return their state dicts (on the CPU), in seed order.
 
     head is a key of HEAD_BUILDERS; positions are needed for "roformer". These
-    are the models a submission uses: no slide is held out.
+    are the models a submission uses: no slide is held out. model_fn and
+    settings (epochs, lr, weight_decay, sigma) override the fixed settings, for
+    tuned models; load_ensemble builds HEAD_BUILDERS[head], so a model_fn must
+    keep its widths.
     """
     ids = labels.index.tolist()
     grades = labels["isup_grade"].to_numpy()
     states = []
     for seed in progress(seeds, desc=f"{head} {loss}") if progress else seeds:
-        model = fit_abmil(bags, ids, grades, seed=seed, model_fn=HEAD_BUILDERS[head],
-                          positions=positions if HEAD_NEEDS_POSITIONS[head] else None, loss=loss)
+        model = fit_abmil(bags, ids, grades, seed=seed, model_fn=model_fn or HEAD_BUILDERS[head],
+                          positions=positions if HEAD_NEEDS_POSITIONS[head] else None, loss=loss, **settings)
         states.append({k: v.detach().cpu() for k, v in model.state_dict().items()})
     return states
 
