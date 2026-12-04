@@ -169,7 +169,8 @@ class TileTransformerABMIL(nn.Module):
        linear layer to the logits.
     Attention is written out (softmax of scaled dot products) rather than
     PyTorch's fused kernel, whose backward pass may not be deterministic. HEADS,
-    MLP_RATIO and the dropout are fixed, not tuned (the paper does not give them).
+    MLP_RATIO and the dropout are the defaults (the paper does not give them);
+    src/tune.py searches over them, and its fold 4 test kept the defaults.
     """
 
     def __init__(self, in_dim=FEATURE_DIM, hidden=HIDDEN, attention=ATTENTION, classes=CLASSES, dropout=DROPOUT,
