@@ -40,7 +40,9 @@ submitted. Rebuilding that half correctly is what this repository does.
 | Baseline from the packed set | `12_baseline`, `src/mil.py` | done — 0.864 mixed; cross-site 0.632 Radboud→Karolinska, 0.780 Karolinska→Radboud (5 seeds) |
 | Stain normalisation (handbook Stage 13 item) | `13_stain_normalisation`, `14_stain_ablation`, `src/stain.py`, `src/extract.py` | done — no method helps in both directions; the baseline goes forward |
 | Heads and losses | `15_rope_mil`, `16_capacity_control`, `17_loss_test` | done — RoPE model and ABMIL both go forward with soft labels (best: 0.887 / 0.750 / 0.794) |
-| 12. First submission | `18_final_models`, `19_submission` | in progress — final models trained, submission notebook checked locally; Kaggle not yet run |
+| 12. First submission | `18_final_models`, `19_submission` | done — RoPE model with soft labels on Kaggle: 0.9157 private, 0.8869 public |
+| Per-grade accuracy, Radboud only | `20_per_grade`, `21_radboud_only` | done — grades 2 to 4 are the weak ones; RoPE model best on Radboud only (0.872) |
+| Tuning | `22_tuning`, `23_tuned_vs_default`, `24_tuned_abmil_final`, `src/tune.py` | done — neither head passes on held-out fold 4; tuned ABMIL submitted anyway, 0.9088 private, below the RoPE model |
 
 The full plan, and the reasoning behind every stage, is in the
 [handbook](docs/01-preprocessing_and_feature_extraction_handbook.md).
@@ -101,7 +103,12 @@ exactly.
 | `16_capacity_control` | Is the RoPE model's gain just its size? | the same, notebook 15's predictions | predictions of a 4.2 M-parameter ABMIL (not tracked) | ~1 h |
 | `17_loss_test` | Cross-entropy, soft labels or CORN? | the same | predictions of both heads with each loss (not tracked) | ~4.5 h |
 | `18_final_models` | What will the submission run? | the packed tissue set, `folds.csv` | `data/models/<head>_soft_labels.pt` (not tracked) | ~70 min |
-| `19_submission` | What does the pipeline score on unseen slides? | test slides (or 4 training slides without them), UNI2-h weights, a trained head | `submission.csv` (on Kaggle in `/kaggle/working`) | ~2 s per slide |
+| `19_submission` | What does the pipeline score on unseen slides? | test slides (or 4 training slides without them), UNI2-h weights, a trained head | `submission.csv` (on Kaggle in `/kaggle/working`) | ~2 s per slide here, ~3 s on Kaggle's T4 |
+| `20_per_grade` | How often is each true grade predicted exactly right, and as what otherwise? | every model's saved predictions | nothing | seconds |
+| `21_radboud_only` | How does each model score with Karolinska left out entirely? | the packed tissue set and the four stain sets, `folds.csv` | `<version>/predictions/<name>-radboud_only.parquet` (not tracked) | ~2 h |
+| `22_tuning` | Which settings make each soft-label head best, judged on fold 3? | the packed tissue set, `folds.csv` | `data/models/tuning/<head>.db`, the Optuna studies (not tracked) | ~9.5 h |
+| `23_tuned_vs_default` | Do the tuned settings win on held-out fold 4? | the same, the studies | nothing | ~3.7 h |
+| `24_tuned_abmil_final` | The tuned ABMIL for a second submission | the packed tissue set, `folds.csv`, the ABMIL study | `data/models/abmil_soft_labels_tuned.pt` (not tracked) | ~15 min |
 
 **On Kaggle** the notebooks detect the environment themselves. Competition data
 is read from `/kaggle/input/prostate-cancer-grade-assessment/`, and outputs go
@@ -126,7 +133,8 @@ Everything else stays in the notebooks.
 | `tiling.py` | `get_tiles`: slide file in, tiles out, plus its settings. Imports image libraries only |
 | `encode.py` | UNI2-h loading, online and offline, and `encode_tiles`, the one place the pixel transform lives |
 | `features.py` | packing a feature set into one memory-mapped array plus index and tile table, opening it, and verifying it |
-| `mil.py` | gated ABMIL, the evaluation protocols (mixed folds; each hospital to the other, five seeds), scores, paired bootstraps, saved predictions |
+| `mil.py` | gated ABMIL and the RoPE model, the losses, the evaluation protocols (mixed folds; each hospital to the other, five seeds; Radboud only), scores, per-grade accuracy, paired bootstraps, saved predictions, and the five-seed models the submission uses |
+| `tune.py` | the tuning study: search space, objective, the fold split (tune on folds 0 to 2 against fold 3, hold out fold 4), and the fold 4 comparison |
 | `stain.py` | stain normalisation of a slide's tiles (Reinhard, Macenko, Vahadane, Retinex) and each method's target |
 | `extract.py` | extraction with an optional stain step, CPU workers feeding the GPU, and the set's manifest |
 | `display.py` | `show_positions` and `show_tiles`, the two pictures for checking tiling by eye |
